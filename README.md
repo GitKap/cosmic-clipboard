@@ -203,4 +203,4 @@ This comes from the Wayland window layer (winit). It means the compositor does n
 
 ## License
 
-GPL-3.0
+MIT
