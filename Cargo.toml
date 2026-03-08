@@ -1,0 +1,27 @@
+[package]
+name = "cosmic-clipboard"
+version = "0.1.0"
+edition = "2021"
+description = "A clipboard history manager applet for the COSMIC desktop environment"
+license = "GPL-3.0"
+
+[dependencies]
+libcosmic = { git = "https://github.com/pop-os/libcosmic", default-features = false, features = [
+    "applet",
+    "tokio",
+    "wayland",
+    "winit",
+] }
+wayland-clipboard-listener = "0.6"
+rusqlite = { version = "0.31", features = ["bundled"] }
+arboard = { version = "3", features = ["wayland-data-control"] }
+anyhow = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "process", "net"] }
+dirs = "6"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,41 @@
+# Rust / Cargo
+/target/
+**/target/
+*.pdb
+
+# Build artifacts
+*.so
+*.dylib
+*.dll
+*.exe
+
+# Editor and IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Debug and test
+*.log
+*.tmp
+*.temp
+.coverage
+htmlcov/
+
+# Local env and secrets
+.env
+.env.*
+!.env.example
+
+# Cosmic / applet data (local runtime)
+*.db
+*.sqlite
+*.sqlite3
