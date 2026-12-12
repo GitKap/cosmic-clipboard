@@ -1,5 +1,12 @@
 use std::io;
+use std::sync::mpsc as std_mpsc;
+use std::thread;
 use std::time::Duration;
+
+use tokio::sync::oneshot;
+use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
+
+use crate::content::{Clip, TEXT_MIMES};
 
 #[derive(Debug)]
 pub enum PasteError {
@@ -22,16 +29,55 @@ impl std::fmt::Display for PasteError {
 
 impl std::error::Error for PasteError {}
 
-/// Set clipboard text only. Call this before closing the popup so the applet
-/// still has focus (helps on Wayland). Then call `simulate_paste_key()` after
-/// a short delay to send Ctrl+V.
-pub fn set_clipboard_text(content: &str) -> Result<(), PasteError> {
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|e| PasteError::ClipboardError(e.to_string()))?;
-    clipboard
-        .set_text(content)
+/// Put a history entry on the clipboard with every MIME type it needs (a file
+/// entry is offered as files, not as text), served from a background thread.
+///
+/// The returned receiver fires once this process stops owning the clipboard
+/// (someone copied something else). A short-lived process must stay alive
+/// until then, or the clipboard empties when it exits.
+pub fn set_clipboard(clip: &Clip) -> Result<oneshot::Receiver<()>, PasteError> {
+    let sources: Vec<MimeSource> = clip
+        .offers()
+        .into_iter()
+        .map(|(mime, data)| MimeSource {
+            source: Source::Bytes(data.into_boxed_slice()),
+            mime_type: if mime == TEXT_MIMES[0] {
+                // Adds text/plain, UTF8_STRING, STRING and TEXT as well.
+                MimeType::Text
+            } else {
+                MimeType::Specific(mime.to_string())
+            },
+        })
+        .collect();
+
+    let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
+    let (done_tx, done_rx) = oneshot::channel();
+    thread::Builder::new()
+        .name("clipboard-source".into())
+        .spawn(move || {
+            // We serve on this thread ourselves, hence "foreground".
+            let mut opts = Options::new();
+            opts.foreground(true);
+            match opts.prepare_copy_multi(sources) {
+                Ok(prepared) => {
+                    let _ = ready_tx.send(Ok(()));
+                    if let Err(e) = prepared.serve() {
+                        tracing::warn!("serving clipboard failed: {e}");
+                    }
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e.to_string()));
+                }
+            }
+            let _ = done_tx.send(());
+        })
         .map_err(|e| PasteError::ClipboardError(e.to_string()))?;
-    Ok(())
+
+    match ready_rx.recv() {
+        Ok(Ok(())) => Ok(done_rx),
+        Ok(Err(e)) => Err(PasteError::ClipboardError(e)),
+        Err(_) => Err(PasteError::ClipboardError("clipboard thread died".into())),
+    }
 }
 
 /// Simulate Ctrl+V via ydotool. Use after setting clipboard and closing popup.
@@ -72,11 +118,6 @@ pub async fn simulate_paste_key() -> Result<(), PasteError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err(PasteError::YdotoolNotFound),
         Err(e) => Err(PasteError::ProcessError(e)),
     }
-}
-
-pub async fn paste(content: &str) -> Result<(), PasteError> {
-    set_clipboard_text(content)?;
-    simulate_paste_key().await
 }
 
 pub fn check_ydotool_available() -> bool {

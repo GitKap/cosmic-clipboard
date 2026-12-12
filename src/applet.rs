@@ -8,6 +8,7 @@ use cosmic::widget::{button, container, divider, icon, search_input, text};
 use cosmic::{app, Element, Task};
 
 use crate::clipboard;
+use crate::content::Clip;
 use crate::paste;
 use crate::storage::{HistoryEntry, SharedStorage};
 
@@ -23,7 +24,7 @@ pub struct ClipboardApplet {
 pub enum Message {
     TogglePopup,
     CloseRequested(window::Id),
-    ClipboardEvent(String),
+    ClipboardEvent(Clip),
     SearchChanged(String),
     SelectEntry(i64),
     DeleteEntry(i64),
@@ -84,9 +85,9 @@ impl cosmic::Application for ClipboardApplet {
                 }
             }
 
-            Message::ClipboardEvent(text) => {
+            Message::ClipboardEvent(clip) => {
                 if let Ok(storage) = self.storage.lock() {
-                    if let Err(e) = storage.insert(&text) {
+                    if let Err(e) = storage.insert_clip(&clip) {
                         tracing::error!("storage insert error: {e}");
                     }
                 }
@@ -101,16 +102,13 @@ impl cosmic::Application for ClipboardApplet {
             }
 
             Message::SelectEntry(id) => {
-                let content = self
-                    .entries
-                    .iter()
-                    .find(|e| e.id == id)
-                    .map(|e| e.content.clone());
+                let content = self.entries.iter().find(|e| e.id == id).map(|e| e.clip());
 
                 tracing::info!(
                     entry_id = id,
                     has_content = content.is_some(),
-                    content_len = content.as_ref().map(|c| c.len()),
+                    kind = ?content.as_ref().map(|c| c.kind),
+                    content_len = content.as_ref().map(|c| c.content.len()),
                     "SelectEntry"
                 );
 
@@ -121,8 +119,9 @@ impl cosmic::Application for ClipboardApplet {
                 };
 
                 if let Some(ref content) = content {
-                    match paste::set_clipboard_text(content) {
-                        Ok(()) => tracing::info!("clipboard set ok"),
+                    // The applet lives on, so the clipboard keeps being served.
+                    match paste::set_clipboard(content) {
+                        Ok(_) => tracing::info!("clipboard set ok"),
                         Err(e) => tracing::warn!("set clipboard failed: {e}"),
                     }
                 }
@@ -196,7 +195,7 @@ impl cosmic::Application for ClipboardApplet {
             .entries
             .iter()
             .map(|entry| {
-                let display = truncate_text(&entry.content, 80);
+                let display = entry.clip().label(80);
                 let eid = entry.id;
 
                 let content_row = row![
@@ -292,18 +291,5 @@ impl ClipboardApplet {
                 storage.search(&self.search_query).unwrap_or_default()
             };
         }
-    }
-}
-
-fn truncate_text(s: &str, max_chars: usize) -> String {
-    let first_line = s.lines().next().unwrap_or(s);
-    let multiline = s.contains('\n');
-    if first_line.chars().count() > max_chars {
-        let truncated: String = first_line.chars().take(max_chars).collect();
-        format!("{truncated}...")
-    } else if multiline {
-        format!("{first_line}...")
-    } else {
-        first_line.to_string()
     }
 }

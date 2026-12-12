@@ -32,6 +32,16 @@ fn socket_path() -> String {
         .to_string()
 }
 
+static SOCKET_RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Remove our socket path once. After release, a newer overlay may own the
+/// path, so it must not be removed again.
+fn release_socket() {
+    if !SOCKET_RELEASED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let _ = std::fs::remove_file(socket_path());
+    }
+}
+
 /// If an overlay is already running, signal it to close and return `true`.
 pub fn try_close_existing() -> bool {
     let path = socket_path();
@@ -52,7 +62,7 @@ pub fn run(storage: SharedStorage) -> cosmic::iced::Result {
         .size(cosmic::iced::Size::new(450.0, 500.0));
 
     let result = cosmic::app::run::<ClipboardOverlay>(settings, storage);
-    let _ = std::fs::remove_file(socket_path());
+    release_socket();
     result
 }
 
@@ -178,18 +188,24 @@ impl cosmic::Application for ClipboardOverlay {
             }
 
             Message::SelectEntry(id) => {
-                let content = self
-                    .entries
-                    .iter()
-                    .find(|e| e.id == id)
-                    .map(|e| e.content.clone());
+                let content = self.entries.iter().find(|e| e.id == id).map(|e| e.clip());
 
+                // Fires when someone else takes the clipboard. This process must
+                // keep serving until then: on Wayland the clipboard empties when
+                // its owner exits.
+                let mut served = None;
                 if let Some(ref content) = content {
-                    match paste::set_clipboard_text(content) {
-                        Ok(()) => tracing::info!("clipboard set ok"),
+                    match paste::set_clipboard(content) {
+                        Ok(done) => {
+                            tracing::info!(kind = ?content.kind, "clipboard set ok");
+                            served = Some(done);
+                        }
                         Err(e) => tracing::warn!("set clipboard failed: {e}"),
                     }
                 }
+                // Let the next Super+V open a fresh overlay instead of closing
+                // this one, which only lingers to serve the clipboard.
+                release_socket();
 
                 let hide_task = if let Some(sid) = self.surface_id.take() {
                     destroy_layer_surface(sid)
@@ -199,9 +215,13 @@ impl cosmic::Application for ClipboardOverlay {
 
                 if content.is_some() {
                     let paste_task = Task::perform(
-                        async {
+                        async move {
                             if let Err(e) = paste::simulate_paste_key().await {
                                 tracing::warn!("paste key failed: {e}");
+                            }
+                            if let Some(done) = served {
+                                tracing::info!("serving clipboard until it is replaced");
+                                let _ = done.await;
                             }
                         },
                         |()| Message::PasteFinished,
@@ -213,7 +233,7 @@ impl cosmic::Application for ClipboardOverlay {
             }
 
             Message::PasteFinished => {
-                tracing::info!("paste complete, exiting overlay");
+                tracing::info!("clipboard replaced, exiting overlay");
                 return cosmic::iced::exit();
             }
 
@@ -264,7 +284,7 @@ impl cosmic::Application for ClipboardOverlay {
             .iter()
             .enumerate()
             .map(|(idx, entry)| {
-                let display = truncate_text(&entry.content, 80);
+                let display = entry.clip().label(80);
                 let eid = entry.id;
                 let is_selected = idx == self.selected;
 
@@ -456,17 +476,4 @@ fn close_signal_stream() -> impl cosmic::iced::futures::Stream<Item = Message> +
         let msg = rx.recv().await?;
         Some((msg, rx))
     })
-}
-
-fn truncate_text(s: &str, max_chars: usize) -> String {
-    let first_line = s.lines().next().unwrap_or(s);
-    let multiline = s.contains('\n');
-    if first_line.chars().count() > max_chars {
-        let truncated: String = first_line.chars().take(max_chars).collect();
-        format!("{truncated}...")
-    } else if multiline {
-        format!("{first_line}...")
-    } else {
-        first_line.to_string()
-    }
 }

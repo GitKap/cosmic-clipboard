@@ -119,3 +119,42 @@ fn empty_and_whitespace_ignored() {
     let entries = storage.list().unwrap();
     assert!(entries.is_empty());
 }
+
+#[test]
+fn file_entries_keep_their_kind() {
+    use cosmic_clipboard::content::{Clip, Kind};
+    let (storage, _dir) = test_storage();
+
+    storage.insert("/tmp/a.pdf").unwrap();
+    storage.insert_clip(&Clip::files(&["/tmp/a.pdf".into()])).unwrap();
+
+    let entries = storage.list().unwrap();
+    assert_eq!(entries.len(), 2, "same path as text and as file are different entries");
+    assert_eq!(entries[0].kind, Kind::Files);
+    assert_eq!(entries[1].kind, Kind::Text);
+
+    storage.insert_clip(&Clip::files(&["/tmp/a.pdf".into()])).unwrap();
+    assert_eq!(storage.list().unwrap().len(), 2);
+}
+
+#[test]
+fn old_database_is_migrated() {
+    use cosmic_clipboard::content::Kind;
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("old.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL,
+             copied_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+             INSERT INTO history (content) VALUES ('legacy');",
+        )
+        .unwrap();
+    }
+    let storage = Storage::open(db_path.clone()).unwrap();
+    let entries = storage.list().unwrap();
+    assert_eq!(entries[0].content, "legacy");
+    assert_eq!(entries[0].kind, Kind::Text);
+    drop(storage);
+    Storage::open(db_path).unwrap(); // reopening a migrated DB works
+}

@@ -2,11 +2,13 @@
 
 A lightweight clipboard history manager applet for the [COSMIC desktop environment](https://system76.com/cosmic) by System76.
 
-Monitors your clipboard in real time, stores text history in a local SQLite database, and lets you browse and paste from history via a panel popup triggered by clicking the applet icon or pressing `Super+V`.
+Monitors your clipboard in real time, stores text and copied-file history in a local SQLite database, and lets you browse and paste from history via a panel popup triggered by clicking the applet icon or pressing `Super+V`.
 
 ## Features
 
 - Clipboard history with up to 200 entries
+- Copied files (from COSMIC Files, Nautilus, Dolphin…) are kept as files: pasting them from history pastes files again, not a text file with their paths
+- The clipboard survives after the Super+V overlay pastes (the overlay keeps serving it in the background until something else is copied)
 - Real-time search/filtering
 - Automatic deduplication (re-copying the same text moves it to the top)
 - Password manager detection (entries with `x-kde-passwordManagerHint` or `x-secret-service-item` MIME types are never stored)
@@ -67,7 +69,7 @@ After you rebuild and reinstall the binary, the panel may still be running the o
    ```bash
    sudo cp target/release/cosmic-clipboard /usr/local/bin/
    ```
-2. **Confirm which binary runs:** In a terminal, run `cosmic-clipboard --version`. You should see `cosmic-clipboard 0.1.0`. If you see a different version or the command is not found, the panel may be using a different path (e.g. a system package in `/usr/bin`). Install over that path or ensure `/usr/local/bin` comes first in your session `PATH`.
+2. **Confirm which binary runs:** In a terminal, run `cosmic-clipboard --version`. You should see `cosmic-clipboard 0.2.0`. If you see a different version or the command is not found, the panel may be using a different path (e.g. a system package in `/usr/bin`). Install over that path or ensure `/usr/local/bin` comes first in your session `PATH`.
 3. **Kill the old applet process** so the panel starts a fresh one that loads the new binary:
    ```bash
    pkill -x cosmic-clipboard
@@ -75,6 +77,13 @@ After you rebuild and reinstall the binary, the panel may still be running the o
 4. **Re-add the applet** if it disappeared: COSMIC Settings → Desktop → Panel → Add Applet → Clipboard History.
 
 If `cosmic-clipboard --toggle` still does nothing, run it from a terminal and check the message. If it prints "Failed to toggle popup" and a socket path, the applet is not running. The toggle socket is at `$HOME/.local/state/cosmic-clipboard/cosmic-clipboard.sock`; one process per session binds it (and receives Super+V); other processes on other panels keep running and respond to panel clicks only.
+
+## How it works
+
+- One applet runs per panel (one per monitor). Only one of them watches the clipboard; it holds `~/.local/state/cosmic-clipboard/listener.lock` and the others take over if it exits.
+- The watcher uses the `ext-data-control-v1` Wayland protocol directly and only reads offers. For file copies it reads `x-special/gnome-copied-files` or a `text/uri-list` of `file://` URIs; otherwise the best text type.
+- A file entry is restored with `x-special/gnome-copied-files` (always `copy`, never `cut`), `text/uri-list` and plain-text paths.
+- `cargo run --example live_probe` checks offering and reading back a file entry on a live session (it replaces the current clipboard).
 
 ## Debugging / Logging
 

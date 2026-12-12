@@ -6,13 +6,22 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 
+use crate::content::{Clip, Kind};
+
 const MAX_ENTRIES: i64 = 200;
 
 #[derive(Debug, Clone)]
 pub struct HistoryEntry {
     pub id: i64,
+    pub kind: Kind,
     pub content: String,
     pub copied_at: String,
+}
+
+impl HistoryEntry {
+    pub fn clip(&self) -> Clip {
+        Clip { kind: self.kind, content: self.content.clone() }
+    }
 }
 
 pub struct Storage {
@@ -52,6 +61,15 @@ impl Storage {
         )
         .context("failed to initialize database schema")?;
 
+        // v0.2: entries can be file lists, not only text.
+        let has_kind = conn
+            .prepare("SELECT 1 FROM pragma_table_info('history') WHERE name = 'kind'")?
+            .exists([])?;
+        if !has_kind {
+            conn.execute_batch("ALTER TABLE history ADD COLUMN kind TEXT NOT NULL DEFAULT 'text';")
+                .context("failed to migrate database schema")?;
+        }
+
         // Re-apply permissions after schema creation (SQLite may recreate the file)
         fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600)).ok();
 
@@ -63,19 +81,24 @@ impl Storage {
         Ok(data_dir.join("cosmic-clipboard").join("history.db"))
     }
 
+    /// Insert a text entry.
     pub fn insert(&self, content: &str) -> Result<()> {
-        let trimmed = content.trim();
-        if trimmed.is_empty() {
+        self.insert_clip(&Clip::text(content))
+    }
+
+    pub fn insert_clip(&self, clip: &Clip) -> Result<()> {
+        if clip.content.trim().is_empty() {
             return Ok(());
         }
+        let kind = clip.kind.as_str();
 
         self.conn.execute(
-            "DELETE FROM history WHERE content = ?1",
-            [content],
+            "DELETE FROM history WHERE content = ?1 AND kind = ?2",
+            [clip.content.as_str(), kind],
         )?;
         self.conn.execute(
-            "INSERT INTO history (content) VALUES (?1)",
-            [content],
+            "INSERT INTO history (content, kind) VALUES (?1, ?2)",
+            [clip.content.as_str(), kind],
         )?;
 
         self.prune()?;
@@ -85,13 +108,14 @@ impl Storage {
     pub fn list(&self) -> Result<Vec<HistoryEntry>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, content, copied_at FROM history ORDER BY copied_at DESC, id DESC")?;
+            .prepare("SELECT id, content, copied_at, kind FROM history ORDER BY copied_at DESC, id DESC")?;
         let entries = stmt
             .query_map([], |row| {
                 Ok(HistoryEntry {
                     id: row.get(0)?,
                     content: row.get(1)?,
                     copied_at: row.get(2)?,
+                    kind: Kind::from_db(&row.get::<_, String>(3)?),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -100,7 +124,7 @@ impl Storage {
 
     pub fn search(&self, query: &str) -> Result<Vec<HistoryEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, content, copied_at FROM history \
+            "SELECT id, content, copied_at, kind FROM history \
              WHERE content LIKE '%' || ?1 || '%' COLLATE NOCASE \
              ORDER BY copied_at DESC, id DESC",
         )?;
@@ -110,6 +134,7 @@ impl Storage {
                     id: row.get(0)?,
                     content: row.get(1)?,
                     copied_at: row.get(2)?,
+                    kind: Kind::from_db(&row.get::<_, String>(3)?),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
