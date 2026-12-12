@@ -3,7 +3,7 @@ name = "cosmic-clipboard"
 version = "0.2.0"
 edition = "2021"
 description = "A clipboard history manager applet for the COSMIC desktop environment"
-license = "GPL-3.0"
+license = "MIT"
 
 [dependencies]
 libcosmic = { git = "https://github.com/pop-os/libcosmic", default-features = false, features = [
