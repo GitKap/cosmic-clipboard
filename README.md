@@ -65,18 +65,19 @@ sudo cp data/dev.crates.CosmicClipboard.desktop /usr/share/applications/
 
 After you rebuild and reinstall the binary, the panel may still be running the old process. To use the new build:
 
-1. **Install the new binary** (same as above):
+1. **Install the new binary.** A plain `cp` over the running binary fails with "Text file busy", so copy next to it and rename:
    ```bash
-   sudo cp target/release/cosmic-clipboard /usr/local/bin/
+   sudo cp target/release/cosmic-clipboard /usr/local/bin/cosmic-clipboard.new
+   sudo mv /usr/local/bin/cosmic-clipboard.new /usr/local/bin/cosmic-clipboard
    ```
 2. **Confirm which binary runs:** In a terminal, run `cosmic-clipboard --version`. You should see `cosmic-clipboard 0.2.0`. If you see a different version or the command is not found, the panel may be using a different path (e.g. a system package in `/usr/bin`). Install over that path or ensure `/usr/local/bin` comes first in your session `PATH`.
 3. **Kill the old applet process** so the panel starts a fresh one that loads the new binary:
    ```bash
-   pkill -x cosmic-clipboard
+   pkill -x cosmic-clipboar   # process names are cut to 15 characters
    ```
 4. **Re-add the applet** if it disappeared: COSMIC Settings → Desktop → Panel → Add Applet → Clipboard History.
 
-If `cosmic-clipboard --toggle` still does nothing, run it from a terminal and check the message. If it prints "Failed to toggle popup" and a socket path, the applet is not running. The toggle socket is at `$HOME/.local/state/cosmic-clipboard/cosmic-clipboard.sock`; one process per session binds it (and receives Super+V); other processes on other panels keep running and respond to panel clicks only.
+A Super+V overlay that already pasted may still be running in the background (it serves the clipboard until something else is copied); it exits on the next copy, or kill it too.
 
 ## How it works
 
@@ -125,7 +126,7 @@ If your system does not use `~/.config/environment.d/`, set the same variables i
 
 ### Log levels
 
-- `RUST_LOG=cosmic_clipboard=info` – toggle, popup open/close, SelectEntry, clipboard set.
+- `RUST_LOG=cosmic_clipboard=info` – which instance watches the clipboard, popup/overlay open/close, SelectEntry, clipboard set.
 - `RUST_LOG=cosmic_clipboard=debug` – more detail. No clipboard *content* is ever written to the log.
 
 ### Run from terminal (quick test)
@@ -150,16 +151,13 @@ The applet icon (clipboard) will appear in your panel. Click it to open the clip
 
 COSMIC applets cannot register global keyboard shortcuts directly. To bind `Super+V`:
 
-1. **Add the applet to the panel first** (see above). The applet must be running for the shortcut to work.
-2. Open **COSMIC Settings** > **Keyboard** > **Custom Shortcuts**
-3. Add a new shortcut:
+1. Open **COSMIC Settings** > **Keyboard** > **Custom Shortcuts**
+2. Add a new shortcut:
    - **Name:** Clipboard History
    - **Command:** `cosmic-clipboard --toggle`
    - **Shortcut:** `Super+V`
 
-When pressed, `Super+V` will toggle the clipboard history popup open or closed. You can also run `cosmic-clipboard --toggle` from a terminal or script; it connects to the running applet via a socket and has no effect if the applet is not in the panel.
-
-With multiple screens or panels, each panel runs its own applet process. Only one process can receive the shortcut (the one that bound the toggle socket first). **Clicking the clipboard icon on any panel opens the popup on that screen**; Super+V toggles the “primary” instance only.
+`cosmic-clipboard --toggle` starts a standalone overlay (a layer surface at the top of the screen) that reads the same history database; pressing Super+V again while it is open closes it (via `~/.local/state/cosmic-clipboard/cosmic-clipboard-overlay.sock`). In the overlay, type to search, use ↑/↓ and Enter to paste, Escape to close. The overlay works without the panel applet, but only the applet records new history.
 
 ## Usage
 
@@ -183,6 +181,9 @@ The database file is created with `600` permissions (owner read/write only). No 
 ## Manual Test Checklist
 
 - [ ] Copy text in a terminal -> appears in history popup
+- [ ] Copy a file in COSMIC Files -> shows as "📄 name"; pick it -> pasting in Files pastes the file, not a text file
+- [ ] Paste via Super+V -> `wl-paste` still returns the entry afterwards
+- [ ] One copy -> one new row, even with applets on several panels
 - [ ] Copy the same text twice -> only one entry in the list (moved to top)
 - [ ] Copy 201 items -> oldest is pruned, list stays at 200
 - [ ] Select an item -> pastes into the previously focused window
@@ -194,10 +195,10 @@ The database file is created with `600` permissions (owner read/write only). No 
 
 ## Known Limitations
 
-- `ydotool` requires `/dev/uinput` access and the `ydotoold` daemon may need to be running (`systemctl --user enable --now ydotool` on some systems)
-- Only plain text clipboard entries are captured (images and rich content are ignored)
-- The `Super+V` shortcut requires manual configuration in COSMIC Settings; the applet must be running in the panel for `cosmic-clipboard --toggle` to work
-- With multiple panels/screens, each panel has its own process; only one receives Super+V (the one that bound the socket); panel click works on every screen
+- `ydotool` requires `/dev/uinput` access; ydotool 1.x also needs the `ydotoold` daemon running (0.1.x works without it, with a small delay)
+- Text and copied files are captured; images and rich content (HTML) are ignored, and text is restored as plain text
+- Entries over 4 MiB are not stored
+- The `Super+V` shortcut requires manual configuration in COSMIC Settings
 - History is bounded to 200 entries (configurable in source at `storage.rs`)
 
 ## Startup warning: `xdg_toplevel_icon_manager_v1` is not supported

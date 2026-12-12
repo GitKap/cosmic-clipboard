@@ -310,7 +310,7 @@ impl cosmic::Application for ClipboardOverlay {
                     container(btn)
                         .class(cosmic::style::iced::Container::custom(|theme| {
                             let cosmic = theme.cosmic();
-                            cosmic::iced_widget::container::Style {
+                            cosmic::iced::widget::container::Style {
                                 background: Some(
                                     cosmic::iced::Color::from(
                                         cosmic.accent.base,
@@ -354,18 +354,18 @@ impl cosmic::Application for ClipboardOverlay {
             .class(cosmic::style::iced::Container::custom(|theme| {
                 let cosmic = theme.cosmic();
                 let corners = cosmic.corner_radii;
-                cosmic::iced_widget::container::Style {
-                    text_color: Some(cosmic.background.on.into()),
+                cosmic::iced::widget::container::Style {
+                    text_color: Some(cosmic.background(false).on.into()),
                     background: Some(
-                        cosmic::iced::Color::from(cosmic.background.base).into(),
+                        cosmic::iced::Color::from(cosmic.background(false).base).into(),
                     ),
                     border: cosmic::iced::Border {
                         radius: corners.radius_m.into(),
                         width: 1.0,
-                        color: cosmic.background.divider.into(),
+                        color: cosmic.background(false).divider.into(),
                     },
                     shadow: cosmic::iced::Shadow::default(),
-                    icon_color: Some(cosmic.background.on.into()),
+                    icon_color: Some(cosmic.background(false).on.into()),
                     snap: true,
                 }
             }))

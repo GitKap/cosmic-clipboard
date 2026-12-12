@@ -15,10 +15,10 @@ libcosmic = { git = "https://github.com/pop-os/libcosmic", default-features = fa
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging"] }
 wl-clipboard-rs = "0.9"
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 anyhow = "1"
 tokio = { version = "1", features = ["rt", "sync", "time", "process", "net"] }
-dirs = "6"
+dirs = "7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
