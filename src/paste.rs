@@ -80,15 +80,24 @@ pub fn set_clipboard(clip: &Clip) -> Result<oneshot::Receiver<()>, PasteError> {
     }
 }
 
-/// Simulate Ctrl+V via ydotool. Use after setting clipboard and closing popup.
+/// Simulate Ctrl+V (Ctrl+Shift+V in a terminal) via ydotool. Use after setting clipboard and closing popup.
 /// Tries key name "ctrl+v" first to avoid some versions typing "2442" from keycodes.
 pub async fn simulate_paste_key() -> Result<(), PasteError> {
     tokio::time::sleep(Duration::from_millis(150)).await;
 
+    // Terminals paste with Ctrl+Shift+V; a plain Ctrl+V reaches the shell as
+    // a literal character there.
+    let app_id = tokio::task::spawn_blocking(crate::focus::active_app_id)
+        .await
+        .ok()
+        .flatten();
+    let terminal = app_id.as_deref().is_some_and(crate::focus::is_terminal);
+    tracing::info!(app_id = app_id.as_deref().unwrap_or("?"), terminal, "pasting");
+
     // Prefer key name to avoid parsers that interpret "29:1" as keys 2,9 etc. ("2442" bug)
-    let key_args = ["key", "ctrl+v"];
+    let combo = if terminal { "ctrl+shift+v" } else { "ctrl+v" };
     let result = tokio::process::Command::new("ydotool")
-        .args(&key_args)
+        .args(["key", combo])
         .output()
         .await;
 
@@ -96,15 +105,20 @@ pub async fn simulate_paste_key() -> Result<(), PasteError> {
         Ok(output) if output.status.success() => return Ok(()),
         Ok(output) => {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            tracing::debug!("ydotool key ctrl+v failed ({}): {stderr}, trying keycodes", output.status);
+            tracing::debug!("ydotool key {combo} failed ({}): {stderr}, trying keycodes", output.status);
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(PasteError::YdotoolNotFound),
         Err(e) => return Err(PasteError::ProcessError(e)),
     }
 
-    // Fallback: evdev keycodes 29 = KEY_LEFTCTRL, 47 = KEY_V
+    // Fallback: evdev keycodes 29 = KEY_LEFTCTRL, 42 = KEY_LEFTSHIFT, 47 = KEY_V
+    let codes: &[&str] = if terminal {
+        &["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]
+    } else {
+        &["key", "29:1", "47:1", "47:0", "29:0"]
+    };
     match tokio::process::Command::new("ydotool")
-        .args(["key", "29:1", "47:1", "47:0", "29:0"])
+        .args(codes)
         .output()
         .await
     {

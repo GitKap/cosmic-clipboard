@@ -12,7 +12,7 @@ Monitors your clipboard in real time, stores text and copied-file history in a l
 - Real-time search/filtering
 - Automatic deduplication (re-copying the same text moves it to the top)
 - Password manager detection (entries with `x-kde-passwordManagerHint` or `x-secret-service-item` MIME types are never stored)
-- One-click paste into the previously focused window (via `ydotool`)
+- One-click paste into the previously focused window (via `ydotool`): Ctrl+V, or Ctrl+Shift+V when that window is a terminal (found through COSMIC's toplevel-info protocol)
 - Per-entry deletion and full history clear
 - No network access, no telemetry
 - History stored with `600` file permissions

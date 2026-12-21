@@ -922,6 +922,7 @@ name = "cosmic-clipboard"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "cosmic-protocols",
  "dirs",
  "libcosmic",
  "rusqlite",
