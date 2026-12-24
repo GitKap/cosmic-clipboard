@@ -1,4 +1,6 @@
 pub mod content;
+pub mod image_clip;
+pub mod entry_view;
 pub mod storage;
 pub mod clipboard;
 pub mod paste;

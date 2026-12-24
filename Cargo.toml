@@ -18,6 +18,7 @@ wayland-protocols = { version = "0.32", default-features = false, features = ["c
 wl-clipboard-rs = "0.9"
 rusqlite = { version = "0.44", features = ["bundled"] }
 anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tokio = { version = "1", features = ["rt", "sync", "time", "process", "net"] }
 dirs = "7"
 tracing = "0.1"

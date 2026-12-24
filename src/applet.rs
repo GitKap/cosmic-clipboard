@@ -9,6 +9,7 @@ use cosmic::{app, Element, Task};
 
 use crate::clipboard;
 use crate::content::Clip;
+use crate::entry_view::entry_label;
 use crate::paste;
 use crate::storage::{HistoryEntry, SharedStorage};
 
@@ -102,7 +103,12 @@ impl cosmic::Application for ClipboardApplet {
             }
 
             Message::SelectEntry(id) => {
-                let content = self.entries.iter().find(|e| e.id == id).map(|e| e.clip());
+                let content = self.storage.lock().ok().and_then(|s| {
+                    s.clip(id)
+                        .inspect_err(|e| tracing::error!("storage read error: {e}"))
+                        .ok()
+                        .flatten()
+                });
 
                 tracing::info!(
                     entry_id = id,
@@ -125,9 +131,9 @@ impl cosmic::Application for ClipboardApplet {
                         Err(e) => tracing::warn!("set clipboard failed: {e}"),
                     }
                 }
-                if content.is_some() {
+                if let Some(kind) = content.as_ref().map(|c| c.kind) {
                     tokio::spawn(async move {
-                        if let Err(e) = paste::simulate_paste_key().await {
+                        if let Err(e) = paste::simulate_paste_key(kind).await {
                             tracing::warn!("paste key failed: {e}");
                         } else {
                             tracing::info!("paste key sent");
@@ -195,11 +201,10 @@ impl cosmic::Application for ClipboardApplet {
             .entries
             .iter()
             .map(|entry| {
-                let display = entry.clip().label(80);
                 let eid = entry.id;
 
                 let content_row = row![
-                    text::body(display),
+                    entry_label(entry),
                     cosmic::widget::Space::new().width(Length::Fill),
                     button::icon(
                         icon::from_name("edit-delete-symbolic")

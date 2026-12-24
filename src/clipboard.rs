@@ -2,7 +2,7 @@
 //!
 //! It only ever *reads* offers; it never takes ownership of the selection.
 //! For each new selection it reads one payload: the file list when a file
-//! manager offers one, otherwise the best text type.
+//! manager offers one, otherwise the best text type, otherwise an image.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -24,15 +24,20 @@ use wayland_protocols::ext::data_control::v1::client::{
     ext_data_control_offer_v1 as offer,
 };
 
+use crate::image_clip::{best_image_mime, read_image};
 use crate::content::{
     best_text_mime, is_secret, parse_gnome_copied_files, parse_uri_list, Clip,
     GNOME_COPIED_FILES, URI_LIST,
 };
 
-/// Larger selections are not kept in history.
+/// Larger text selections are not kept in history.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// Larger images are not kept in history.
+const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// A source that does not finish writing in this time is skipped.
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// Browsers encode a copied image only when it is asked for, which takes longer.
+const IMAGE_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Returns a stream of new clipboard entries. Only one process per session
 /// watches the clipboard (one applet runs per panel/monitor); the others wait
@@ -157,18 +162,20 @@ fn capture(conn: &Connection, offer: &offer::ExtDataControlOfferV1, mimes: &[Str
     let has = |m: &str| mimes.iter().any(|x| x == m);
 
     if has(GNOME_COPIED_FILES) {
-        if let Some(paths) = receive(conn, offer, GNOME_COPIED_FILES).and_then(|d| parse_gnome_copied_files(&d)) {
+        if let Some(paths) = receive(conn, offer, GNOME_COPIED_FILES, MAX_BYTES, READ_TIMEOUT).and_then(|d| parse_gnome_copied_files(&d)) {
             return Some(Clip::files(&paths));
         }
     }
     if has(URI_LIST) {
-        if let Some(paths) = receive(conn, offer, URI_LIST).and_then(|d| parse_uri_list(&d)) {
+        if let Some(paths) = receive(conn, offer, URI_LIST, MAX_BYTES, READ_TIMEOUT).and_then(|d| parse_uri_list(&d)) {
             return Some(Clip::files(&paths));
         }
     }
 
-    let mime = best_text_mime(mimes)?;
-    let data = receive(conn, offer, mime)?;
+    let Some(mime) = best_text_mime(mimes) else {
+        return capture_image(conn, offer, mimes);
+    };
+    let data = receive(conn, offer, mime, MAX_BYTES, READ_TIMEOUT)?;
     let text = String::from_utf8_lossy(&data).into_owned();
     if text.trim().is_empty() {
         None
@@ -177,7 +184,30 @@ fn capture(conn: &Connection, offer: &offer::ExtDataControlOfferV1, mimes: &[Str
     }
 }
 
-fn receive(conn: &Connection, offer: &offer::ExtDataControlOfferV1, mime: &str) -> Option<Vec<u8>> {
+/// Only reached when no text is offered, so copying a piece of a page or a
+/// spreadsheet keeps its text.
+fn capture_image(conn: &Connection, offer: &offer::ExtDataControlOfferV1, mimes: &[String]) -> Option<Clip> {
+    let mime = best_image_mime(mimes)?;
+    let data = receive(conn, offer, mime, MAX_IMAGE_BYTES, IMAGE_READ_TIMEOUT)?;
+    match read_image(mime, data) {
+        Ok((label, image)) => Some(Clip::image(label, image)),
+        Err(e) => {
+            tracing::warn!(mime, "copied image skipped: {e:#}");
+            None
+        }
+    }
+}
+
+/// Reads one MIME type of the offer, up to `max_bytes`. The pipe is always
+/// drained or closed, never left open unread: a source such as Firefox writes
+/// to it from its main thread and would freeze.
+fn receive(
+    conn: &Connection,
+    offer: &offer::ExtDataControlOfferV1,
+    mime: &str,
+    max_bytes: u64,
+    timeout: Duration,
+) -> Option<Vec<u8>> {
     let (reader, writer) = std::io::pipe().ok()?;
     offer.receive(mime.to_string(), writer.as_fd());
     drop(writer);
@@ -187,11 +217,11 @@ fn receive(conn: &Connection, offer: &offer::ExtDataControlOfferV1, mime: &str) 
     let (done_tx, done_rx) = std_mpsc::channel();
     thread::spawn(move || {
         let mut buf = Vec::new();
-        let res = reader.take(MAX_BYTES + 1).read_to_end(&mut buf);
+        let res = reader.take(max_bytes + 1).read_to_end(&mut buf);
         let _ = done_tx.send(res.map(|_| buf));
     });
-    match done_rx.recv_timeout(READ_TIMEOUT) {
-        Ok(Ok(buf)) if buf.len() as u64 <= MAX_BYTES => Some(buf),
+    match done_rx.recv_timeout(timeout) {
+        Ok(Ok(buf)) if buf.len() as u64 <= max_bytes => Some(buf),
         Ok(Ok(_)) => {
             tracing::debug!(mime, "clipboard entry too large, skipped");
             None

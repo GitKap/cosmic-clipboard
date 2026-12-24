@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
 
-use crate::content::{Clip, TEXT_MIMES};
+use crate::content::{Clip, Kind, TEXT_MIMES};
 
 #[derive(Debug)]
 pub enum PasteError {
@@ -81,8 +81,10 @@ pub fn set_clipboard(clip: &Clip) -> Result<oneshot::Receiver<()>, PasteError> {
 }
 
 /// Simulate Ctrl+V (Ctrl+Shift+V in a terminal) via ydotool. Use after setting clipboard and closing popup.
+/// Images always use Ctrl+V: terminals paste only text themselves, but programs
+/// running in them (Claude Code, for one) read an image on Ctrl+V.
 /// Tries key name "ctrl+v" first to avoid some versions typing "2442" from keycodes.
-pub async fn simulate_paste_key() -> Result<(), PasteError> {
+pub async fn simulate_paste_key(kind: Kind) -> Result<(), PasteError> {
     tokio::time::sleep(Duration::from_millis(150)).await;
 
     // Terminals paste with Ctrl+Shift+V; a plain Ctrl+V reaches the shell as
@@ -91,8 +93,8 @@ pub async fn simulate_paste_key() -> Result<(), PasteError> {
         .await
         .ok()
         .flatten();
-    let terminal = app_id.as_deref().is_some_and(crate::focus::is_terminal);
-    tracing::info!(app_id = app_id.as_deref().unwrap_or("?"), terminal, "pasting");
+    let terminal = kind != Kind::Image && app_id.as_deref().is_some_and(crate::focus::is_terminal);
+    tracing::info!(app_id = app_id.as_deref().unwrap_or("?"), shift = terminal, "pasting");
 
     // Prefer key name to avoid parsers that interpret "29:1" as keys 2,9 etc. ("2442" bug)
     let combo = if terminal { "ctrl+shift+v" } else { "ctrl+v" };

@@ -14,6 +14,7 @@ use std::thread;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+use crate::entry_view::entry_label;
 use crate::paste;
 use crate::storage::{HistoryEntry, SharedStorage};
 
@@ -188,7 +189,12 @@ impl cosmic::Application for ClipboardOverlay {
             }
 
             Message::SelectEntry(id) => {
-                let content = self.entries.iter().find(|e| e.id == id).map(|e| e.clip());
+                let content = self.storage.lock().ok().and_then(|s| {
+                    s.clip(id)
+                        .inspect_err(|e| tracing::error!("storage read error: {e}"))
+                        .ok()
+                        .flatten()
+                });
 
                 // Fires when someone else takes the clipboard. This process must
                 // keep serving until then: on Wayland the clipboard empties when
@@ -213,10 +219,10 @@ impl cosmic::Application for ClipboardOverlay {
                     Task::none()
                 };
 
-                if content.is_some() {
+                if let Some(kind) = content.as_ref().map(|c| c.kind) {
                     let paste_task = Task::perform(
                         async move {
-                            if let Err(e) = paste::simulate_paste_key().await {
+                            if let Err(e) = paste::simulate_paste_key(kind).await {
                                 tracing::warn!("paste key failed: {e}");
                             }
                             if let Some(done) = served {
@@ -284,12 +290,11 @@ impl cosmic::Application for ClipboardOverlay {
             .iter()
             .enumerate()
             .map(|(idx, entry)| {
-                let display = entry.clip().label(80);
                 let eid = entry.id;
                 let is_selected = idx == self.selected;
 
                 let content_row = row![
-                    text::body(display),
+                    entry_label(entry),
                     cosmic::widget::Space::new().width(Length::Fill),
                     button::icon(
                         icon::from_name("edit-delete-symbolic")

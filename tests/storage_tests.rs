@@ -158,3 +158,76 @@ fn old_database_is_migrated() {
     drop(storage);
     Storage::open(db_path).unwrap(); // reopening a migrated DB works
 }
+
+fn png(width: u32, height: u32, shade: u8) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(width, height, image::Rgb([shade; 3]))
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+fn image_clip(bytes: Vec<u8>) -> cosmic_clipboard::content::Clip {
+    let (label, data) = cosmic_clipboard::image_clip::read_image("image/png", bytes).unwrap();
+    cosmic_clipboard::content::Clip::image(label, data)
+}
+
+#[test]
+fn image_round_trip() {
+    use cosmic_clipboard::content::Kind;
+    let (storage, _dir) = test_storage();
+    let bytes = png(300, 200, 7);
+    let clip = image_clip(bytes.clone());
+    storage.insert_clip(&clip).unwrap();
+
+    let entries = storage.list().unwrap();
+    assert_eq!(entries[0].kind, Kind::Image);
+    assert_eq!(entries[0].label(80), "Image 300×200 PNG");
+    assert!(entries[0].thumb.is_some());
+
+    let restored = storage.clip(entries[0].id).unwrap().unwrap();
+    assert_eq!(restored, clip);
+    assert_eq!(restored.offers(), vec![("image/png", bytes)]);
+    assert_eq!(storage.search("300×200").unwrap().len(), 1);
+    assert!(storage.clip(9999).unwrap().is_none());
+}
+
+#[test]
+fn images_deduplicate_by_pixels_not_by_label() {
+    let (storage, _dir) = test_storage();
+    let (a, b) = (image_clip(png(20, 20, 1)), image_clip(png(20, 20, 2)));
+    assert_eq!(a.content, b.content);
+    storage.insert_clip(&a).unwrap();
+    storage.insert_clip(&b).unwrap();
+    storage.insert_clip(&a).unwrap();
+
+    let entries = storage.list().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(storage.clip(entries[0].id).unwrap().unwrap(), a);
+    assert_eq!(storage.clip(entries[1].id).unwrap().unwrap(), b);
+}
+
+#[test]
+fn old_images_are_pruned_but_text_stays() {
+    use cosmic_clipboard::content::Kind;
+    let (storage, _dir) = test_storage();
+    storage.insert("oldest text").unwrap();
+    for shade in 0..35 {
+        storage.insert_clip(&image_clip(png(20, 20, shade))).unwrap();
+    }
+    let entries = storage.list().unwrap();
+    assert_eq!(entries.iter().filter(|e| e.kind == Kind::Image).count(), 30);
+    assert!(entries.iter().any(|e| e.content == "oldest text"));
+    assert_eq!(storage.clip(entries[0].id).unwrap().unwrap(), image_clip(png(20, 20, 34)));
+}
+
+#[test]
+fn text_with_an_image_label_is_a_separate_entry() {
+    let (storage, _dir) = test_storage();
+    storage.insert_clip(&image_clip(png(20, 20, 1))).unwrap();
+    storage.insert("Image 20×20 PNG").unwrap();
+    storage.insert("Image 20×20 PNG").unwrap();
+    assert_eq!(storage.list().unwrap().len(), 2);
+    storage.clear_all().unwrap();
+    assert!(storage.list().unwrap().is_empty());
+}

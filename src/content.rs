@@ -1,6 +1,8 @@
 //! Clipboard content model and the pure conversions between clipboard MIME
 //! payloads and history entries. No Wayland here, so it is unit-testable.
 
+use crate::image_clip::ImageData;
+
 /// MIME types a file manager uses for a list of copied/cut files.
 pub const GNOME_COPIED_FILES: &str = "x-special/gnome-copied-files";
 pub const URI_LIST: &str = "text/uri-list";
@@ -23,6 +25,8 @@ pub enum Kind {
     Text,
     /// `content` holds absolute file paths, one per line.
     Files,
+    /// `content` holds a label; the picture is in `Clip::image`.
+    Image,
 }
 
 impl Kind {
@@ -30,12 +34,14 @@ impl Kind {
         match self {
             Kind::Text => "text",
             Kind::Files => "files",
+            Kind::Image => "image",
         }
     }
 
     pub fn from_db(s: &str) -> Self {
         match s {
             "files" => Kind::Files,
+            "image" => Kind::Image,
             _ => Kind::Text,
         }
     }
@@ -46,15 +52,21 @@ impl Kind {
 pub struct Clip {
     pub kind: Kind,
     pub content: String,
+    /// Set only for `Kind::Image`.
+    pub image: Option<ImageData>,
 }
 
 impl Clip {
     pub fn text(s: impl Into<String>) -> Self {
-        Self { kind: Kind::Text, content: s.into() }
+        Self { kind: Kind::Text, content: s.into(), image: None }
     }
 
     pub fn files(paths: &[String]) -> Self {
-        Self { kind: Kind::Files, content: paths.join("\n") }
+        Self { kind: Kind::Files, content: paths.join("\n"), image: None }
+    }
+
+    pub fn image(label: String, image: ImageData) -> Self {
+        Self { kind: Kind::Image, content: label, image: Some(image) }
     }
 
     pub fn paths(&self) -> Vec<&str> {
@@ -67,6 +79,11 @@ impl Clip {
     pub fn offers(&self) -> Vec<(&'static str, Vec<u8>)> {
         match self.kind {
             Kind::Text => vec![(TEXT_MIMES[0], self.content.clone().into_bytes())],
+            Kind::Image => self
+                .image
+                .iter()
+                .map(|i| (i.mime, i.bytes.to_vec()))
+                .collect(),
             Kind::Files => {
                 let uris: Vec<String> = self.paths().iter().map(|p| path_to_file_uri(p)).collect();
                 // Always "copy": restoring a "cut" from history must not move files again.
@@ -85,7 +102,7 @@ impl Clip {
     /// One-line label for the history list.
     pub fn label(&self, max_chars: usize) -> String {
         match self.kind {
-            Kind::Text => truncate_text(&self.content, max_chars),
+            Kind::Text | Kind::Image => truncate_text(&self.content, max_chars),
             Kind::Files => {
                 let paths = self.paths();
                 let first = paths.first().copied().unwrap_or("");
